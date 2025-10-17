@@ -177,6 +177,8 @@ class PromptServer():
         self.app = web.Application(client_max_size=max_upload_size, middlewares=middlewares)
         self.sockets = dict()
         self.sockets_metadata = dict()
+        # Production safety: limit concurrent websocket connections to prevent file descriptor exhaustion
+        self.max_connections = 100
         self.web_root = (
             FrontendManager.init_frontend(args.front_end_version)
             if args.front_end_root is None
@@ -201,6 +203,18 @@ class PromptServer():
             else:
                 sid = uuid.uuid4().hex
 
+            # Production safety: prevent file descriptor exhaustion
+            if len(self.sockets) >= self.max_connections:
+                logging.warning(f"Maximum websocket connections ({self.max_connections}) reached. Closing oldest connection.")
+                # Close the oldest connection to prevent resource exhaustion
+                oldest_sid = next(iter(self.sockets))
+                try:
+                    await self.sockets[oldest_sid].close()
+                except:
+                    pass
+                self.sockets.pop(oldest_sid, None)
+                self.sockets_metadata.pop(oldest_sid, None)
+            
             # Store WebSocket for backward compatibility
             self.sockets[sid] = ws
             # Store metadata separately
@@ -246,6 +260,14 @@ class PromptServer():
                         except Exception as e:
                             logging.error(f"Error processing WebSocket message: {e}")
             finally:
+                # Ensure proper cleanup of websocket connections to prevent file descriptor leaks
+                try:
+                    if not ws.closed:
+                        await ws.close()
+                except Exception as e:
+                    logging.debug(f"Error closing websocket {sid}: {e}")
+                
+                # Remove from tracking dictionaries
                 self.sockets.pop(sid, None)
                 self.sockets_metadata.pop(sid, None)
             return ws
