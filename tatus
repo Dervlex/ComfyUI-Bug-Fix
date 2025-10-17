@@ -1,0 +1,48 @@
+warning: in the working copy of 'server.py', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/server.py b/server.py[m
+[1mindex 8f9c88eb..b321d4bf 100644[m
+[1m--- a/server.py[m
+[1m+++ b/server.py[m
+[36m@@ -177,6 +177,8 @@[m [mclass PromptServer():[m
+         self.app = web.Application(client_max_size=max_upload_size, middlewares=middlewares)[m
+         self.sockets = dict()[m
+         self.sockets_metadata = dict()[m
+[32m+[m[32m        # Production safety: limit concurrent websocket connections to prevent file descriptor exhaustion[m
+[32m+[m[32m        self.max_connections = 100[m
+         self.web_root = ([m
+             FrontendManager.init_frontend(args.front_end_version)[m
+             if args.front_end_root is None[m
+[36m@@ -201,6 +203,18 @@[m [mclass PromptServer():[m
+             else:[m
+                 sid = uuid.uuid4().hex[m
+ [m
+[32m+[m[32m            # Production safety: prevent file descriptor exhaustion[m
+[32m+[m[32m            if len(self.sockets) >= self.max_connections:[m
+[32m+[m[32m                logging.warning(f"Maximum websocket connections ({self.max_connections}) reached. Closing oldest connection.")[m
+[32m+[m[32m                # Close the oldest connection to prevent resource exhaustion[m
+[32m+[m[32m                oldest_sid = next(iter(self.sockets))[m
+[32m+[m[32m                try:[m
+[32m+[m[32m                    await self.sockets[oldest_sid].close()[m
+[32m+[m[32m                except:[m
+[32m+[m[32m                    pass[m
+[32m+[m[32m                self.sockets.pop(oldest_sid, None)[m
+[32m+[m[32m                self.sockets_metadata.pop(oldest_sid, None)[m
+[32m+[m[41m            [m
+             # Store WebSocket for backward compatibility[m
+             self.sockets[sid] = ws[m
+             # Store metadata separately[m
+[36m@@ -246,6 +260,14 @@[m [mclass PromptServer():[m
+                         except Exception as e:[m
+                             logging.error(f"Error processing WebSocket message: {e}")[m
+             finally:[m
+[32m+[m[32m                # Ensure proper cleanup of websocket connections to prevent file descriptor leaks[m
+[32m+[m[32m                try:[m
+[32m+[m[32m                    if not ws.closed:[m
+[32m+[m[32m                        await ws.close()[m
+[32m+[m[32m                except Exception as e:[m
+[32m+[m[32m                    logging.debug(f"Error closing websocket {sid}: {e}")[m
+[32m+[m[41m                [m
+[32m+[m[32m                # Remove from tracking dictionaries[m
+                 self.sockets.pop(sid, None)[m
+                 self.sockets_metadata.pop(sid, None)[m
+             return ws[m
